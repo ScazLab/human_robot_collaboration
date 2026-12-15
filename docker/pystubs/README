@@ -1,0 +1,6 @@
+Import-only stubs for the Google Cloud Speech client used by ros_speech2text.
+ros_speech2text's Python package imports google.cloud.speech / google.gax at import time, so
+even importing its message (ros_speech2text.msg.transcript, used by the controller's
+subscribers.py) fails without them. The real speech-to-text node needs Google API credentials
+and a microphone and is not run in the demo (docker/simulated_human.py publishes the
+transcripts instead). run_demo_icra2017.bash puts this folder on PYTHONPATH.

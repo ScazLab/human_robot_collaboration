@@ -1,0 +1,24 @@
+--- scripts/icra_experiment
++++ scripts/icra_experiment
+@@ -35,6 +35,12 @@
+ 
+ class GPController(BaseGPController):
+ 
++    def _action(self, side, args, kwargs):
++        # OSRR replication fix: DoAction.objects is int16[] since 2017-01-20, but this script
++        # passes scalar object ids (rospy: "field objects must be a list or tuple type").
++        args = tuple([a] if isinstance(a, int) else a for a in args)
++        return BaseGPController._action(self, side, args, kwargs)
++
+     OBJ = {
+         'left-leg': 17,
+         'right-leg': 26,
+@@ -156,4 +162,8 @@
+ 
+ controller = GPController(GraphPolicyRunner(gp), timer_path=timer_path)
+ rospy.set_param('/action_provider/internal_recovery', False)
++# OSRR replication fix: controller.py builds ListenSubscriber(STT_TOPIC, self._stop), but
++# ListenSubscriber's second argument is the timeout, so the bound method ends up as the timeout
++# (TypeError in rospy.Duration on the first question). Restore the default 10 s timeout.
++controller.listen_sub.timeout = 10.
+ controller.run()

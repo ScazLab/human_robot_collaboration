@@ -1,0 +1,20 @@
+<launch>
+    <!-- Replication: launch/flatpack_furniture.launch without the camera/robot nodes
+         (aruco, baxter_display, rosbridge), in robot-less mode (use_robot=false).
+         svox_tts is the real text-to-speech node (audio output fails headless, which only
+         logs an error). -->
+    <env name="ROSCONSOLE_CONFIG_FILE" value="$(find human_robot_collaboration)/rosconsole.conf"/>
+    <include file="$(find svox_tts)/launch/svox_tts.launch" />
+
+    <param name="action_provider/internal_recovery" value="false"/>
+    <param name="action_provider/use_robot"         value="false"/>
+    <param name="print_level"                       value="1"/>
+    <rosparam param = "action_provider/objects_left">
+        "left_leg":      17
+        "top":           21
+        "central_frame": 24
+        "right_leg":     26
+    </rosparam>
+    <node pkg="human_robot_collaboration" type="flatpack_action_provider"
+          name="flatpack_action_provider" output="screen"/>
+</launch>

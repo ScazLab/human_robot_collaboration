@@ -1,0 +1,95 @@
+# Transparent Role Assignment and Task Allocation in Human Robot Collaboration
+# (Roncone, Mangin, Scassellati, ICRA 2017) -- ScazLab/human_robot_collaboration
+#
+# Replication image layered on the upstream base image (scazlab/hrc-docker:baxter:
+# Ubuntu 14.04, ROS Indigo, gcc-4.9, baxter_common/baxter_interface already in ~/ros_ws).
+# The upstream ./Dockerfile is kept untouched; it no longer builds because two entries of
+# dependencies.rosinstall have rotted (bitbucket.org/alecive/trac_ik is deactivated, 403;
+# rosbridge_suite has no 'indigo' branch any more) and packages.ros.org no longer serves trusty.
+#
+# Build (from the repository root):
+#   docker build --progress=plain -f docker/Dockerfile.icra2017 -t hrc:icra2017 .
+#
+# (docker/Dockerfile.iros2018 is the image for the IROS 2018 model-set paper.)
+#
+# Run the headless demo (prints "[demo] RESULT: PASS|FAIL"):
+#   docker run --rm --cpus=3 -e ROS_DOMAIN_ID=432 hrc:icra2017
+#   1. tests:  catkin run_tests of human_robot_collaboration_lib (gtest + rostests that load the
+#              Baxter URDF from baxter_description; the robot itself is not used), as in .travis.yml;
+#   2. policy: the paper's planner (ScazLab/task-models, 2017-05-29): the stool HTM (9 subtasks)
+#              is turned into a POMDP and solved offline with pomdp-solve (finite grid, 500 iter.),
+#              which is what scripts/generate_pomdp / samples/icra_scenario2pomdp.py do;
+#   3. experiment: scripts/icra_experiment (the paper's interactive condition, Exp. B) executes
+#              that policy against the flatpack_furniture action provider in robot-less mode
+#              (use_robot=false: every arm action succeeds after 2 s), the real svox_tts node,
+#              and a simulated human (docker/simulated_human.py) that answers the robot's
+#              questions through the ros_speech2text transcript topic.
+#   Single steps: docker run --rm --cpus=3 -e ROS_DOMAIN_ID=432 hrc:icra2017 /docker/run_demo_icra2017.bash tests|policy|experiment
+#
+# ROS 1 master port = 11300 + ROS_DOMAIN_ID (11732 for 432), so parallel runs do not clash.
+
+FROM ros:indigo-perception AS roskeys
+
+FROM scazlab/hrc-docker:baxter
+
+USER root
+SHELL ["/bin/bash", "-c"]
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Indigo is EOL: packages.ros.org dropped trusty. Use snapshots.ros.org/indigo/final with the
+# snapshot signing key (taken from the official ros:indigo image).
+COPY --from=roskeys /etc/apt/trusted.gpg /etc/apt/trusted.gpg.d/ros-snapshots.gpg
+RUN sed -i 's#http://packages.ros.org/ros/ubuntu#http://snapshots.ros.org/indigo/final/ubuntu#' \
+        /etc/apt/sources.list.d/*.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        libnlopt-dev ros-indigo-trac-ik-lib ros-indigo-tf-conversions \
+        ros-indigo-rosbridge-server python-pyaudio alsa-utils \
+        python-numpy python-pip python-catkin-tools git bison flex \
+    && rm -rf /var/lib/apt/lists/*
+
+# pomdp-solve (Cassandra's solver, ScazLab fork with the finite-grid fix), needed by task-models.
+# git checkout gives all files the same mtime, so make tries to re-run automake (fails on the
+# missing NEWS/AUTHORS): restore the autotools timestamp order first.
+RUN git clone https://github.com/scazlab/pomdp-solve /opt/pomdp-solve \
+    && cd /opt/pomdp-solve && git checkout 39bedeebec3a9d644fb4125f0f19bac7ab25d7c0 \
+    && touch aclocal.m4 && sleep 1 && find . -name Makefile.in -exec touch {} + \
+    && sleep 1 && touch config.h.in configure \
+    && mkdir build && cd build && ../configure --prefix=/usr/local && make -j3 && make install \
+    && which pomdp-solve
+
+# task-models (HTM -> POMDP planner of the paper), pinned to "Adds instructions for [Roncone2017]"
+RUN git clone https://github.com/ScazLab/task-models /opt/task-models \
+    && cd /opt/task-models && git checkout 1b76b81 \
+    && pip install --no-deps -e /opt/task-models
+
+USER ros
+WORKDIR /home/ros/ros_ws/src
+
+# Source dependencies from dependencies.rosinstall that still exist, pinned to 2016-2018 commits.
+# trac_ik (alecive fork, gone) -> upstream trac_ik_lib 1.4.9 from apt; rosbridge -> apt package.
+RUN git clone https://github.com/scazlab/aruco_ros.git && (cd aruco_ros && git checkout 02ebc12) \
+    && git clone https://github.com/scazlab/svox_tts.git && (cd svox_tts && git checkout 51d93d9) \
+    && git clone https://github.com/scazlab/ros_speech2text.git ros_s2t && (cd ros_s2t && git checkout e9e8539)
+
+COPY --chown=ros:ros human_robot_collaboration_msgs /home/ros/ros_ws/src/human_robot_collaboration/human_robot_collaboration_msgs
+COPY --chown=ros:ros human_robot_collaboration_lib  /home/ros/ros_ws/src/human_robot_collaboration/human_robot_collaboration_lib
+COPY --chown=ros:ros human_robot_collaboration      /home/ros/ros_ws/src/human_robot_collaboration/human_robot_collaboration
+
+# Build as in .travis.yml (catkin build of the whole workspace) and build the tests too.
+RUN source /opt/ros/indigo/setup.bash && cd /home/ros/ros_ws \
+    && catkin build -j3 --no-status --summarize \
+    && catkin build -j3 --no-status human_robot_collaboration_lib --make-args tests
+
+COPY --chown=ros:ros docker /docker
+USER root
+RUN chmod +x /docker/*.bash /docker/*.py && mkdir -p /tmp/hrc_demo && chmod 777 /tmp/hrc_demo \
+    && mkdir -p /docker/patched \
+    && cp /home/ros/ros_ws/src/human_robot_collaboration/human_robot_collaboration/scripts/icra_experiment /docker/patched/ \
+    && patch /docker/patched/icra_experiment < /docker/patches/icra_experiment_fixes.patch \
+    && chmod -R a+rX /docker
+USER ros
+WORKDIR /home/ros
+
+ENTRYPOINT []
+CMD ["/docker/run_demo_icra2017.bash"]
