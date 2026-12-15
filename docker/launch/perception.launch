@@ -1,0 +1,30 @@
+<launch>
+    <!-- Replication: the two perception systems of the paper (Sec. VI), fed by
+         docker/synthetic_camera.py instead of Baxter's hand cameras.
+         ArUco part = baxter_aruco.launch without image_view, with the camera frame used as
+         reference frame (no robot TF tree). HSV part = the hsv_detector block of
+         modular_furniture.launch, same objects_db. -->
+    <arg name="markerSize" default="0.05"/>
+
+    <param name="baxter_aruco_left/image_is_rectified" value="True"/>
+    <param name="baxter_aruco_left/marker_size"        value="$(arg markerSize)"/>
+    <param name="baxter_aruco_left/reference_frame"    value="/left_hand_camera"/>
+    <param name="baxter_aruco_left/camera_frame"       value="/left_hand_camera"/>
+    <node pkg="aruco_ros" type="marker_publisher" name="baxter_aruco_left" output="screen">
+        <remap from="image"       to="/cameras/left_hand_camera/image"/>
+        <remap from="camera_info" to="/cameras/left_hand_camera/camera_info"/>
+    </node>
+
+    <param name="hsv_detector/reference_frame" value="/right_hand_camera"/>
+    <param name="hsv_detector/camera_frame"    value="/right_hand_camera"/>
+    <param name="hsv_detector/area_threshold"  value="250"/>
+    <rosparam param = "hsv_detector/objects_db">
+        "screwdriver" : { id: 1, size: [0.099, 0.030], HSV: { H: [160,  10], S: [ 70, 166], V: [10,  66] } }
+        "screws_box"  : { id: 2, size: [0.111, 0.111], HSV: { H: [ 80, 130], S: [120, 216], V: [70, 146] } }
+        "brackets_box": { id: 3, size: [0.111, 0.111], HSV: { H: [ 30, 100], S: [ 80, 246], V: [20,  96] } }
+    </rosparam>
+    <node pkg="human_robot_collaboration" type="hsv_detector" name="hsv_detector" output="screen">
+        <remap from="hsv_detector/image"       to="/cameras/right_hand_camera/image"/>
+        <remap from="hsv_detector/camera_info" to="/cameras/right_hand_camera/camera_info"/>
+    </node>
+</launch>

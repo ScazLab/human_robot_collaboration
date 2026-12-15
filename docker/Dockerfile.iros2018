@@ -1,0 +1,78 @@
+# The HRC Model Set for Human-Robot Collaboration Research
+# (Zeylikman, Widder, Roncone, Mangin, Scassellati, IROS 2018, arXiv:1710.11211)
+# -- accompanying software: ScazLab/human_robot_collaboration (paper Sec. VI)
+#
+# Replication image layered on the upstream base image (scazlab/hrc-docker:baxter:
+# Ubuntu 14.04, ROS Indigo, gcc-4.9, baxter_common already in ~/ros_ws).
+# The upstream ./Dockerfile is kept untouched; it no longer builds because two entries of
+# dependencies.rosinstall have rotted (bitbucket.org/alecive/trac_ik is gone; rosbridge_suite
+# has no 'indigo' branch any more) and packages.ros.org no longer serves trusty.
+#
+# Build (from the repository root):
+#   docker build --progress=plain -f docker/Dockerfile.iros2018 -t hrc:iros2018 .
+#
+# (docker/Dockerfile.icra2017 is the image for the ICRA 2017 POMDP paper.)
+#
+# Run the headless demo (CPU only, no robot; prints "[demo] RESULT: PASS|FAIL"):
+#   docker run --rm --cpus=3 -e ROS_DOMAIN_ID=85 hrc:iros2018
+#   1. tests:      catkin run_tests of human_robot_collaboration_lib (gtest + rostests that load
+#                  the Baxter URDF; the robot itself is not used), as in .travis.yml;
+#   2. perception: the two perception systems of the paper on synthetic hand-camera images with
+#                  known ground truth (docker/synthetic_camera.py): aruco_ros marker_publisher
+#                  (scazlab fork, the ArUco markers glued on the model-set parts, ids 17/21/24/26)
+#                  and the library's hsv_detector (CartesianEstimatorHSV, objects_db of
+#                  modular_furniture.launch); detected ids and 3D positions are checked;
+#   3. actions:    the flatpack_furniture action provider (ArmCtrl library of high-level actions
+#                  exposed as ROS services) in robot-less mode (use_robot=false), driven through
+#                  /action_provider/service_{left,right} (docker/call_actions.py).
+#   Single steps: docker run --rm --cpus=3 -e ROS_DOMAIN_ID=85 hrc:iros2018 /docker/run_demo_iros2018.bash tests|perception|actions
+#   Outputs go to $OUT (default: a new mktemp directory); mount a directory and set OUT to keep them.
+#
+# ROS 1 master port = 11300 + ROS_DOMAIN_ID (11385 for 85), so parallel runs do not clash.
+
+FROM ros:indigo-perception AS roskeys
+
+FROM scazlab/hrc-docker:baxter
+
+USER root
+SHELL ["/bin/bash", "-c"]
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Indigo is EOL: packages.ros.org dropped trusty. Use snapshots.ros.org/indigo/final with the
+# snapshot signing key (taken from the official ros:indigo image).
+COPY --from=roskeys /etc/apt/trusted.gpg /etc/apt/trusted.gpg.d/ros-snapshots.gpg
+RUN sed -i 's#http://packages.ros.org/ros/ubuntu#http://snapshots.ros.org/indigo/final/ubuntu#' \
+        /etc/apt/sources.list.d/*.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        libnlopt-dev ros-indigo-trac-ik-lib ros-indigo-tf-conversions \
+        ros-indigo-rosbridge-server python-pyaudio alsa-utils \
+        python-numpy python-catkin-tools git \
+    && rm -rf /var/lib/apt/lists/*
+
+USER ros
+WORKDIR /home/ros/ros_ws/src
+
+# Source dependencies from dependencies.rosinstall that still exist, pinned to 2016-2018 commits.
+# trac_ik (alecive fork, gone) -> upstream trac_ik_lib 1.4.9 from apt; rosbridge -> apt package.
+RUN git clone https://github.com/scazlab/aruco_ros.git && (cd aruco_ros && git checkout 02ebc12) \
+    && git clone https://github.com/scazlab/svox_tts.git && (cd svox_tts && git checkout 51d93d9) \
+    && git clone https://github.com/scazlab/ros_speech2text.git ros_s2t && (cd ros_s2t && git checkout e9e8539)
+
+COPY --chown=ros:ros human_robot_collaboration_msgs /home/ros/ros_ws/src/human_robot_collaboration/human_robot_collaboration_msgs
+COPY --chown=ros:ros human_robot_collaboration_lib  /home/ros/ros_ws/src/human_robot_collaboration/human_robot_collaboration_lib
+COPY --chown=ros:ros human_robot_collaboration      /home/ros/ros_ws/src/human_robot_collaboration/human_robot_collaboration
+
+# Build as in .travis.yml (catkin build of the whole workspace, 3 jobs) and build the tests too.
+RUN source /opt/ros/indigo/setup.bash && cd /home/ros/ros_ws \
+    && catkin build -j3 --no-status --summarize \
+    && catkin build -j3 --no-status human_robot_collaboration_lib --make-args tests
+
+COPY --chown=ros:ros docker /docker
+USER root
+RUN chmod +x /docker/*.bash /docker/*.py && chmod -R a+rX /docker
+USER ros
+WORKDIR /home/ros
+
+ENTRYPOINT []
+CMD ["/docker/run_demo_iros2018.bash"]
